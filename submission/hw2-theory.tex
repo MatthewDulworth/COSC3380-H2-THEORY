@@ -1,0 +1,1031 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage[fleqn]{amsmath}
+\usepackage{amssymb,amsfonts}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage[table]{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\todo}[1][]{\textcolor{red}{\textbf{[TODO}\,#1\textbf{]}}}
+
+% -- relational algebra / dependency shorthands ------------------------------
+\newcommand{\proj}[1]{\pi_{#1}}
+\newcommand{\natjoin}{\mathbin{\ast}}
+\newcommand{\fd}[2]{\{#1\} \rightarrow \{#2\}}
+\newcommand{\rel}[1]{\textsf{#1}}
+
+% -- transaction shorthands --------------------------------------------------
+\newcommand{\rd}[2]{r_{#1}(#2)}
+\newcommand{\wrt}[2]{w_{#1}(#2)}
+\newcommand{\op}[1]{\text{\textsf{#1}}}
+\newcommand{\readTS}{\op{read\_TS}}
+\newcommand{\writeTS}{\op{write\_TS}}
+\newcommand{\rset}{\op{read\_set}}
+\newcommand{\wset}{\op{write\_set}}
+
+\makeatletter
+\def\subsection{\@startsection{subsection}{2}{\z@}%
+  {2.75ex plus 1.5ex minus 0.5ex}%
+  {0.7ex plus .5ex minus 0ex}{\normalfont\normalsize\itshape}}
+\makeatother
+
+\setlist{leftmargin=1.2em, itemsep=2pt, topsep=2pt}
+
+\begin{document}
+
+\title{COSC 3380 -- Theory Homework 2\\
+{\large Normalization, Storage and Indexing, Query Processing,\\
+Transactions, Concurrency Control, Recovery}}
+
+\author{
+\IEEEauthorblockN{Dulworth, Matthew H}
+\IEEEauthorblockA{University of Houston}
+\and
+\IEEEauthorblockN{Puentes Leiva, Javier Alejandro}
+\IEEEauthorblockA{University of Houston}
+}
+
+\maketitle
+
+%==============================================================================
+\section{Chapter 15: Functional Dependencies and Normalization}
+%==============================================================================
+
+\subsection*{Exercise 15.29}
+\textit{Natural join of \rel{ORDER\_ITEM} and \rel{ORDER}: resulting schema,
+key, FDs; is it in 2NF? 3NF?}
+
+The natural join produces:
+\[
+\begin{aligned}
+\rel{R}(&\text{O\#}, \text{I\#}, \text{Odate}, \text{Cust\#},
+  \text{Total\_amount},\\
+  &\text{Qty\_ordered}, \text{Total\_price}, \text{Discount\%})
+\end{aligned}
+\]
+Primary key: $\{\text{O\#}, \text{I\#}\}$.
+
+Functional dependencies (assuming, as stated, each item has its own
+discount):
+\begin{itemize}
+  \item $\fd{\text{O\#}}{\text{Odate}, \text{Cust\#}, \text{Total\_amount}}$
+  \item $\fd{\text{I\#}}{\text{Discount\%}}$
+  \item $\fd{\text{O\#}, \text{I\#}}{\text{Qty\_ordered}, \text{Total\_price}}$
+\end{itemize}
+
+The relation is in 1NF but not 2NF, because nonprime attributes (Odate,
+Cust\#, Total\_amount, Discount\%) are partially dependent on the composite
+primary key. Therefore, it is also not in 3NF.
+
+\subsection*{Exercise 15.30}
+\textit{\rel{CAR\_SALE}(Car\#, Date\_sold, Salesperson\#, Commission\%,
+Discount\_amt) with key \{Car\#, Salesperson\#\}: 1NF, 2NF, or 3NF? Normalize
+it completely.}
+
+Given $PK = \{\text{Car\#}, \text{Salesperson\#}\}$, the functional
+dependencies are:
+\begin{itemize}
+  \item $\fd{\text{Car\#}, \text{Salesperson\#}}{\text{Date\_sold}}$
+  \item $\fd{\text{Date\_sold}}{\text{Discount\_amt}}$
+  \item $\fd{\text{Salesperson\#}}{\text{Commission\%}}$
+\end{itemize}
+
+\textbf{1NF:} yes, because all attributes have atomic values.
+
+\textbf{2NF:} no, because of the partial dependency
+$\fd{\text{Salesperson\#}}{\text{Commission\%}}$, where Salesperson\# is only
+part of the composite primary key.
+
+\textbf{3NF:} no, because of the transitive dependency
+$\{\text{Car\#}, \text{Salesperson\#}\} \rightarrow \{\text{Date\_sold}\}
+\rightarrow \{\text{Discount\_amt}\}$.
+
+\textbf{Successive normalization.} To achieve 2NF, decompose into:
+\begin{itemize}
+  \item $\rel{R1}(\text{Car\#}, \text{Salesperson\#}, \text{Date\_sold},
+  \text{Discount\_amt})$
+  \item $\rel{R2}(\text{Salesperson\#}, \text{Commission\%})$
+\end{itemize}
+To achieve 3NF, further decompose \rel{R1}, giving:
+\begin{itemize}
+  \item $\rel{R11}(\text{Car\#}, \text{Salesperson\#}, \text{Date\_sold})$
+  \item $\rel{R12}(\text{Date\_sold}, \text{Discount\_amt})$
+  \item $\rel{R2}(\text{Salesperson\#}, \text{Commission\%})$
+\end{itemize}
+
+%==============================================================================
+\section{Chapter 16: Design Algorithms and Further Dependencies}
+%==============================================================================
+
+\subsection*{Review 16.2}
+\textit{Completeness and soundness of Armstrong's inference rules.}
+
+\textbf{Soundness.} Any dependency inferable from the known set of
+functional dependencies, $F$, will hold in every valid relation state of
+$R$ that satisfies $F$. That is, any dependency derived using the
+Armstrong rules from $F$ will hold.
+
+\textbf{Completeness.} Applying the Armstrong rules repeatedly until no
+new functional dependencies are discovered will always produce the
+entire set of derivable dependencies. That is, they allow us to find the
+closure $F^+$ of a set of dependencies.
+
+In notation: soundness is
+$F \vdash X \rightarrow Y \Rightarrow F \models X \rightarrow Y$;
+completeness is
+$F \models X \rightarrow Y \Rightarrow F \vdash X \rightarrow Y$.
+
+\subsection*{Review 16.10}
+\textit{Lossless (nonadditive) join property; why it matters.}
+
+If a relation $R$ is decomposed into smaller relations, the
+decomposition has the non-additive join property if the natural join of
+all the fragments yields the exact original relation $R$.
+
+That is, for a decomposition $D = \{R_1, R_2, \ldots, R_m\}$ of $R$, with
+respect to a set of dependencies $F$ on $R$, the property holds if for
+every relation state $r$ of $R$ that satisfies $F$:
+\[
+\natjoin(\proj{R_1}(r),\, \proj{R_2}(r),\, \ldots,\, \proj{R_m}(r)) = r
+\]
+
+If the property holds, then the spurious tuple problem will never occur.
+
+\subsection*{Review 16.11}
+\textit{Dependency preservation vs.\ losslessness: which must be satisfied,
+and why?}
+
+The lossless (nonadditive) join property must always be satisfied, because
+it guarantees that the original relation can be reconstructed from the
+decomposed relations without generating spurious tuples.
+
+Dependency preservation is desirable but not mandatory, since functional
+dependencies can still be enforced by joining the decomposed relations.
+
+\subsection*{Review 16.14}
+\textit{Constraints that inclusion dependencies represent.}
+
+Inclusion dependencies represent \emph{interrelational} constraints, which
+cannot be expressed as functional or multivalued dependencies because they
+relate attributes across relations:
+\begin{enumerate}
+  \item Foreign key / referential integrity constraints.
+  \item Class/subclass (superclass/subclass) relationships, which likewise
+  have no formal definition in terms of functional, multivalued, or join
+  dependencies.
+\end{enumerate}
+
+Formally, $R.X < S.Y$ requires $\proj{X}(r(R)) \subseteq \proj{Y}(s(S))$:
+every $X$-value appearing in $R$ must also appear as a $Y$-value in $S$.
+
+%==============================================================================
+\section{Chapter 17: Disk Storage, File Structures, and Hashing}
+%==============================================================================
+
+\subsection*{Review 17.1}
+\textit{Difference between primary and secondary storage.}
+
+\textbf{Primary storage} includes main memory (RAM) and cache memory. It can
+be accessed directly by the CPU and provides fast access, but it has limited
+capacity and higher cost.
+
+\textbf{Secondary storage} includes magnetic disks (hard drives). It provides
+larger capacity at lower cost but slower access. Data must be transferred to
+primary storage before it can be processed by the CPU.
+
+\subsection*{Review 17.6}
+\textit{Components of a disk block address.}
+
+\begin{description}[style=unboxed, leftmargin=0pt, labelindent=0pt,
+                    itemsep=2pt, parsep=0pt, topsep=2pt]
+  \item[Cylinder number] The set of tracks at the same radius on every
+  platter surface; tells the drive where to move the arm.
+  \item[Track (surface) number] Which track within the cylinder, i.e.,
+  which platter surface/head.
+  \item[Block number] Which block within that track.
+\end{description}
+
+Many modern drives instead use a single Logical Block Address (LBA), a
+number from $0$ to $n$, which the drive controller maps to
+(cylinder, track, block).
+
+\subsection*{Review 17.11}
+\textit{Difference between a file organization and an access method.}
+
+\textbf{File organization} refers to how data is organized into records,
+blocks, and access structures, including how they are stored and
+interlinked on the storage medium.
+
+\textbf{Access method} refers to the operations that can be performed on a
+file, such as searching, retrieving, inserting, deleting, and modifying
+records.
+
+A file organization may support multiple access methods, but some access
+methods require specific file organizations.
+
+\subsection*{Review 17.15}
+\textit{Advantages and disadvantages of (a) unordered, (b) ordered, and
+(c) static hash files with buckets and chaining; which operations are
+efficient and which are expensive.}
+
+\textbf{(a) Unordered file (heap file).}
+\begin{itemize}
+  \item \emph{Advantages:} efficient insertion of new records, usually at
+  the end of the file.
+  \item \emph{Disadvantages:} searching requires a linear scan; deletion may
+  leave unused space, requiring periodic reorganization.
+  \item \emph{Efficient:} insertion.
+  \item \emph{Expensive:} searching, deletion (including locating the
+  record), and ordered retrieval.
+\end{itemize}
+
+\textbf{(b) Ordered file (sorted file).}
+\begin{itemize}
+  \item \emph{Advantages:} efficient sequential retrieval, binary search on
+  the ordering key, and range queries on the ordering field.
+  \item \emph{Disadvantages:} insertions and deletions are expensive because
+  records must remain physically ordered.
+  \item \emph{Efficient:} searching by the ordering key, range queries, and
+  ordered retrieval.
+  \item \emph{Expensive:} insertion, deletion, and searching by nonordering
+  fields.
+\end{itemize}
+
+\textbf{(c) Static hash file with buckets and chaining.}
+\begin{itemize}
+  \item \emph{Advantages:} efficient equality searches, insertions, and
+  deletions using the hash field; chaining handles bucket overflow.
+  \item \emph{Disadvantages:} overflow chains increase access time; a fixed
+  number of buckets may cause wasted space or excessive collisions.
+  \item \emph{Efficient:} equality search, insertion, and deletion using the
+  hash field.
+  \item \emph{Expensive:} range queries, ordered retrieval, searches on
+  nonhash fields, and file reorganization.
+\end{itemize}
+
+\subsection*{Review 17.17}
+\textit{Difference between the directories of extendible and dynamic
+hashing.}
+
+\textbf{Extendible hashing} uses a flat directory of $2^d$ entries, where $d$
+is the global depth. Each entry holds a pointer to a bucket, selected by the
+first $d$ bits of the hash value.
+
+\textbf{Dynamic hashing} uses a tree-structured directory with two types of
+nodes:
+\begin{itemize}
+  \item \emph{Internal nodes:} contain two pointers, corresponding to bits 0
+  and 1.
+  \item \emph{Leaf nodes:} contain pointers to the actual data buckets.
+\end{itemize}
+
+The main difference is that extendible hashing uses a flat directory, while
+dynamic hashing uses a tree-structured directory.
+
+%==============================================================================
+\section{Chapter 18: Indexing Structures for Files}
+%==============================================================================
+
+\subsection*{Review 18.1}
+\textit{Define: indexing field, primary key field, clustering field,
+secondary key field, block anchor, dense index, nondense (sparse) index.}
+
+\begin{description}[style=unboxed, leftmargin=0pt, labelindent=0pt,
+                    itemsep=2pt, parsep=0pt, topsep=2pt]
+  \item[Indexing field] A field of a file on which an index access structure
+  is defined.
+  \item[Primary key field] The ordering key field of a file, used to
+  physically order records on disk, with a unique value for each record. A
+  primary index on it is nondense: it stores the key of the first record in
+  each block, and since the file is ordered by that key, it tells us which
+  block any record is in.
+  \item[Clustering field] A nonkey field used to physically order the records
+  of a file. Multiple records may have the same value.
+  \item[Secondary key field] A nonordering key field on which a secondary
+  index is defined. Its values uniquely identify records.
+  \item[Block anchor] The first record in a disk block of a data file.
+  \item[Dense index] Has an index entry for every search key value (and hence
+  every record) in the data file.
+  \item[Nondense (sparse) index] Has entries for only some of the search
+  values.
+\end{description}
+
+\subsection*{Review 18.2}
+\textit{Differences among primary, secondary, and clustering indexes; effect
+on implementation; which are dense.}
+
+Primary and secondary key indexes uniquely identify records, but the primary
+index is also used to order the records on the physical disk. A clustering
+field, on the other hand, does not uniquely identify records, since multiple
+records can have the same value.
+\begin{description}[style=unboxed, leftmargin=0pt, labelindent=0pt,
+                    itemsep=2pt, parsep=0pt, topsep=2pt]
+  \item[Primary index] Defined on the ordering key field of a file.
+  Implemented with one entry $\langle K(i), P(i)\rangle$ per data
+  \emph{block}, where $K(i)$ is the key of the block anchor. Nondense.
+  \item[Clustering index] Defined on a nonkey ordering field. Implemented
+  with one entry per \emph{distinct} field value, pointing to the first block
+  containing that value. Nondense.
+  \item[Secondary index] Defined on a nonordering field. On a key: one entry
+  per \emph{record}, pointing to the block or record; dense. On a nonkey:
+  either (1) one entry per record, with duplicate keys (dense); (2) one
+  variable-length entry per distinct value, holding a list of pointers; or
+  (3) one entry per distinct value, pointing to a block of record pointers
+  (extra level of indirection). Options 2 and 3 are nondense.
+\end{description}
+
+Because the primary and clustering indexes rely on the file's physical
+order, they can use block anchoring (the clustering index only if each new
+value starts a new block). Secondary indexes cannot, since the records are
+not ordered by the indexing field.
+
+\subsection*{Review 18.3}
+\textit{Why at most one primary or clustering index, but several secondary
+indexes?}
+
+Primary and clustering indexes depend on the physical ordering of the file,
+and a file cannot be physically ordered by two fields at the same time.
+Secondary indexes do not depend on the physical order of the file, so they
+do not affect each other.
+
+\subsection*{Review 18.7}
+\textit{B-tree vs.\ B$^+$-tree; why a B$^+$-tree is usually preferred.}
+
+In a B-tree, pointers to data records exist at all levels of the tree,
+while in a B$^+$-tree all pointers to data records exist only at the leaf
+level. The leaf nodes of a B$^+$-tree are also linked together by pointers,
+forming a linked list.
+
+B$^+$-trees are usually preferred because their internal nodes can hold more
+search values and tree pointers, giving a larger fan-out and potentially
+fewer levels, which improves search efficiency.
+
+%==============================================================================
+\section{Chapter 19: Query Processing and Optimization}
+%==============================================================================
+
+\subsection*{Review 19.1}
+\textit{Reasons for converting SQL queries into relational algebra before
+optimization.}
+
+SQL queries say \emph{what} information we want, but relational algebra says
+\emph{which operations} must be performed to get it. Once a query is in
+relational algebra, we can find an equivalent expression that produces the
+same answer while consuming fewer resources.
+
+\subsection*{Review 19.2 (SELECT, PROJECT, JOIN only)}
+\textit{Algorithms for implementing SELECT, PROJECT, and JOIN, and when each
+can be used.}
+
+\textbf{SELECT} ($\sigma$). Simple selection:
+\begin{description}[style=unboxed, leftmargin=0pt, labelindent=0pt,
+                    itemsep=2pt, parsep=0pt, topsep=2pt]
+  \item[S1 -- Linear search] Retrieve every record in the file and test
+  whether it satisfies the selection condition. Can be used on any file.
+  \item[S2 -- Binary search] If the condition is an equality comparison on a
+  key attribute on which the file is ordered, use binary search (more
+  efficient than linear search).
+  \item[S3a -- Primary index / S3b -- Hash key] If the condition is an
+  equality comparison on a key attribute with a primary index (or hash
+  key), use the index (or hash key) to retrieve the record.
+  \item[S4 -- Primary index, range] If the comparison is $>, \geq, <,$ or
+  $\leq$ on a key field with a primary index, use the index to find the
+  record satisfying the corresponding equality condition, then retrieve all
+  subsequent records in the (ordered) file.
+  \item[S5 -- Clustering index] If the condition is an equality comparison on
+  a nonkey attribute with a clustering index, use the index to retrieve all
+  records satisfying the condition.
+  \item[S6 -- Secondary B$^+$-tree index] On an equality comparison, retrieves
+  a single record if the indexing field is a key, or multiple records if it
+  is not. Can also be used for range conditions ($>, \geq, <, \leq$).
+\end{description}
+
+Conjunctive (AND) selection:
+\begin{description}[style=unboxed, leftmargin=0pt, labelindent=0pt,
+                    itemsep=2pt, parsep=0pt, topsep=2pt]
+  \item[S7 -- Individual index] If an attribute in any single simple
+  condition has an access path permitting one of S2--S6, use that condition
+  to retrieve the records, then check whether each one satisfies the
+  remaining conditions.
+  \item[S8 -- Composite index] If two or more attributes are involved in
+  equality conditions and a composite index (or hash structure) exists on
+  the combined field, use the index directly.
+  \item[S9 -- Pointer intersection] Possible if secondary indexes (or other
+  access paths) with \emph{record} pointers (not block pointers) exist on
+  more than one of the fields involved in the simple conditions. Each index retrieves the set of record
+  pointers satisfying its condition; the intersection of these sets gives
+  the records satisfying the conjunction, which are then retrieved directly.
+  If only some conditions have secondary indexes, each retrieved record is
+  further tested against the remaining conditions.
+\end{description}
+
+For disjunctive (OR) conditions, the indexed results can be combined with
+$\cup$ if suitable access paths exist for \emph{every} condition; otherwise a
+linear search may be necessary.
+
+\textbf{JOIN} ($R \bowtie_{A=B} S$).
+\begin{description}[style=unboxed, leftmargin=0pt, labelindent=0pt,
+                    itemsep=2pt, parsep=0pt, topsep=2pt]
+  \item[J1 -- Nested-loop join] Requires no special access structure. For
+  each record $t$ in $R$ (outer loop), retrieve every record $s$ from $S$
+  (inner loop) and test whether $t[A] = s[B]$.
+  \item[J2 -- Single-loop join] If an index (or hash key) exists for one of
+  the join attributes, say $B$ of $S$, retrieve each record $t$ in $R$ and
+  use the access structure to retrieve directly all records $s$ in $S$ with
+  $s[B] = t[A]$.
+  \item[J3 -- Sort-merge join] Most efficient when $R$ and $S$ are physically
+  sorted on $A$ and $B$; otherwise they may first need to be sorted. Both
+  files are scanned in order of the join attributes, matching records with
+  the same values of $A$ and $B$. Each file is scanned only once, unless
+  both $A$ and $B$ are nonkey attributes, in which case the method needs
+  slight modification.
+  \item[J4 -- Partition-hash join] Used for equijoins. $R$ and $S$ are
+  partitioned using the same hash function $h$ on $A$ and $B$. In the
+  \emph{partitioning phase}, a single pass through the smaller file (say $R$)
+  hashes its records into buckets. In the \emph{probing phase}, a single pass
+  through $S$ hashes each record with $h(B)$ to probe the appropriate bucket,
+  where it is combined with all matching records from $R$.
+\end{description}
+
+\textbf{PROJECT} ($\proj{\text{list}}(R)$). Retrieves the specified
+attributes from each tuple.
+\begin{itemize}
+  \item \emph{No duplicate elimination:} if the projected attributes include
+  a key of $R$, duplicate elimination is unnecessary.
+  \item \emph{Sorting:} if they do not include a key, sort the resulting
+  tuples and eliminate consecutive duplicates.
+  \item \emph{Hashing:} hash the projected tuples into buckets, checking for
+  duplicates before inserting each one.
+\end{itemize}
+
+\subsection*{Review 19.3}
+\textit{What is a query execution plan?}
+
+A query execution plan specifies the access methods used for each relation
+and the algorithms used to execute the relational algebra operations
+represented in a query tree.
+
+\subsection*{Review 19.4}
+\textit{Heuristic optimization; the main heuristics applied.}
+
+Heuristic optimization is a query optimization technique that uses
+predefined rules to transform the initial query representation (a query
+tree) into an equivalent but generally more efficient one, without changing
+the query result. After optimization, a query execution plan is generated
+based on the available access paths.
+
+The main heuristic is to perform operations that reduce the size of
+intermediate results as early as possible:
+\begin{itemize}
+  \item Perform SELECT operations as early as possible to reduce the number
+  of tuples.
+  \item Perform PROJECT operations as early as possible to reduce the number
+  of attributes.
+  \item Execute the most restrictive SELECT and JOIN operations first.
+  \item Avoid CARTESIAN PRODUCT operations, replacing them with JOINs
+  whenever possible.
+  \item Combine operations that can be executed by a single algorithm.
+\end{itemize}
+
+\subsection*{Review 19.5}
+\textit{Query trees, their execution, and the transformation rules and when
+to apply them.}
+
+A \textbf{query tree} is a tree data structure corresponding to a relational
+algebra expression. The input relations of the query are its leaf nodes, and
+the relational algebra operations are its internal nodes.
+
+An \textbf{execution} of the query tree consists of executing an internal
+node operation whenever its operands are available, then replacing that
+internal node by the relation that results from executing the operation.
+
+\textbf{Transformation rules} allow the optimizer to produce an equivalent
+but more efficient query tree without changing the query result:
+
+{\footnotesize
+\renewcommand{\arraystretch}{1.15}
+\noindent\begin{tabular}{@{}r>{\raggedright}p{3.2cm}>{\raggedright\arraybackslash}p{4.4cm}@{}}
+\textbf{\#} & \textbf{Transformation} & \textbf{When it is applied}\\\hline
+1 & Cascade of $\sigma$ & Step 1: break conjunctive conditions into a
+  cascade of SELECTs.\\
+2 & Commutativity of $\sigma$ & Step 2: move SELECTs down the tree.\\
+3 & Cascade of $\pi$ & Step 5: break down and push PROJECTs down.\\
+4 & Commuting $\sigma$ with $\pi$ & Steps 2 and 5: move SELECTs and
+  PROJECTs past each other.\\
+5 & Commutativity of $\bowtie$ and $\times$ & Step 3: rearrange leaves so
+  the most restrictive SELECTs run first.\\
+6 & Commuting $\sigma$ with $\bowtie$ or $\times$ & Step 2: push SELECTs
+  below the JOIN or CARTESIAN PRODUCT.\\
+7 & Commuting $\pi$ with $\bowtie$ or $\times$ & Step 5: push PROJECTs down,
+  keeping the join attributes.\\
+8 & Commutativity of $\cup$ and $\cap$ & Not used directly by the
+  algorithm; reorder set operations when useful.\\
+9 & Associativity of $\bowtie, \times, \cup, \cap$ & Step 3: regroup leaves
+  to avoid Cartesian products.\\
+10 & Commuting $\sigma$ with set operations & Step 2: push SELECTs through
+  $\cup$, $\cap$, $-$.\\
+11 & Commuting $\pi$ with $\cup$ & Step 5: push PROJECTs below UNION.\\
+12 & Converting $(\sigma, \times)$ into $\bowtie$ & Step 4: replace a
+  CARTESIAN PRODUCT plus join condition with a JOIN.\\
+\end{tabular}
+\par}
+
+Step 6 of the algorithm then groups subtrees that can be executed by a
+single algorithm.
+
+The overall goal is to perform SELECT and PROJECT as early as possible,
+execute the most restrictive operations first, avoid unnecessary Cartesian
+products, and reduce the size of intermediate results.
+
+\subsection*{Review 19.7}
+\textit{Cost-based query optimization.}
+
+Cost-based optimization estimates and compares the costs of executing a
+query using different execution strategies, and chooses the strategy with
+the lowest cost estimate. This contrasts with heuristic optimization, which
+applies fixed rules without estimating costs.
+
+%==============================================================================
+\section{Chapter 21: Transaction Processing Concepts and Theory}
+%==============================================================================
+
+\subsection*{Review 21.1}
+\textit{Concurrent execution of transactions in a multiuser system; why
+concurrency control is needed, with informal examples.}
+
+Multiple transactions executing at overlapping times in the same system. On
+a single CPU their operations are \emph{interleaved}; with multiple CPUs they
+may run in parallel.
+
+Concurrency control is needed because how the transactions overlap may
+cause errors or lead to an invalid state if their execution is not
+controlled.
+
+Examples ($\rd{i}{X}$ / $\wrt{i}{X}$ = transaction $T_i$ reads / writes $X$):
+\begin{itemize}
+  \item \textbf{Lost update:} $\rd{1}{X}, \rd{2}{X}, \wrt{1}{X}, \wrt{2}{X}$.
+  Both read the same value; $T_2$'s write overwrites $T_1$'s update, which
+  is lost.
+  \item \textbf{Temporary update (dirty read):} $\wrt{1}{X}, \rd{2}{X}$, then
+  $T_1$ aborts. $T_2$ has read a value that never officially existed.
+  \item \textbf{Incorrect summary:} $T_2$ sums several items while $T_1$
+  updates some of them, so the sum mixes values from before and after the
+  update.
+  \item \textbf{Unrepeatable read:} $\rd{1}{X}, \wrt{2}{X}, \rd{1}{X}$. $T_1$
+  reads two different values for the same item.
+\end{itemize}
+
+\subsection*{Review 21.2}
+\textit{Types of failures; catastrophic failure.}
+
+Failures are generally classified as transaction, system, and media
+failures. Common types of failures are:
+\begin{enumerate}
+  \item \textbf{Computer failure (system crash):} some hardware, software,
+  or network error occurs.
+  \item \textbf{Transaction or system error:} an operation in the
+  transaction fails (e.g., division by zero, integer overflow, invalid
+  parameters, or a logic error), or the user interrupts the transaction.
+  \item \textbf{Local errors or exception conditions:} the transaction
+  itself detects a condition that requires cancelling it, e.g., data not
+  found or insufficient balance for a withdrawal. If the exception is
+  programmed into the transaction, it is not considered a transaction
+  failure.
+  \item \textbf{Concurrency control enforcement:} the concurrency control
+  system aborts a transaction (serializability violation or deadlock).
+  \item \textbf{Disk failure:} blocks are lost due to a read/write
+  malfunction or head crash.
+  \item \textbf{Physical problems and catastrophes:} power failure, fire,
+  flood, theft, sabotage, overwriting disks by mistake.
+\end{enumerate}
+
+Catastrophic failures are types 5 and 6. They damage the stored database
+itself, so recovery requires restoring from an archived backup and redoing
+from the backed-up log.
+
+\subsection*{Review 21.4}
+\textit{State diagram and the typical states of a transaction.}
+
+\begin{center}
+\begin{tikzpicture}[
+    font=\footnotesize,
+    >={Stealth[length=5pt]},
+    st/.style={draw, rounded corners, align=center, minimum height=2.2em,
+               inner sep=3pt},
+    lbl/.style={font=\scriptsize, fill=white, inner sep=1pt}]
+  \node[st] (A)  at (0,0)       {Active};
+  \node[st] (PC) at (3.6,0)     {Partially\\committed};
+  \node[st] (C)  at (3.6,-1.9)  {Committed};
+  \node[st] (F)  at (0,-1.9)    {Failed};
+  \node[st] (T)  at (1.8,-3.4)  {Terminated};
+
+  \draw[->] (0,1.0) -- node[lbl, right, xshift=2pt] {Begin transaction} (A);
+  \draw[->] (A.north west) .. controls +(-0.9,0.5) and +(-0.9,-0.5)
+            .. node[lbl, left] {Read/Write} (A.south west);
+  \draw[->] (A)  -- node[lbl, above] {End transaction} (PC);
+  \draw[->] (PC) -- node[lbl, right] {Commit} (C);
+  \draw[->] (A)  -- node[lbl, left]  {Abort} (F);
+  \draw[->] (PC) -- node[lbl, sloped, above] {Abort} (F);
+  \draw[->] (C)  -- (T);
+  \draw[->] (F)  -- (T);
+\end{tikzpicture}
+\end{center}
+
+\begin{description}[style=unboxed, leftmargin=0pt, labelindent=0pt,
+                    itemsep=2pt, parsep=0pt, topsep=2pt]
+  \item[Active] The transaction is running; reads and writes are happening.
+  \item[Partially committed] The transaction has ended, but recovery and
+  concurrency control checks still need to happen (e.g., recording changes
+  in the log).
+  \item[Committed] Executed successfully; all changes are made permanent.
+  \item[Failed] A check failed or the transaction was aborted while active;
+  its writes must be rolled back.
+  \item[Terminated] The transaction has left the system.
+\end{description}
+
+\subsection*{Review 21.6}
+\textit{Atomicity, durability, isolation, and consistency preservation.}
+
+\begin{description}[style=unboxed, leftmargin=0pt, labelindent=0pt,
+                    itemsep=2pt, parsep=0pt, topsep=2pt]
+  \item[Atomicity] A transaction is a single logical unit; either all of its
+  operations are successfully executed or none of them are. Enforced by the
+  recovery subsystem.
+  \item[Consistency preservation] A transaction executed completely and
+  without interference must take the database from one consistent state to
+  another. Responsibility of the programmer and the integrity constraints.
+  \item[Isolation] A transaction must execute as if it were the only
+  transaction on the system, with no interference from concurrent
+  transactions. Enforced by the concurrency control subsystem.
+  \item[Durability] Changes are permanent once committed; failures must never
+  cause a committed transaction to be lost. Enforced by the recovery
+  subsystem.
+\end{description}
+
+\subsection*{Review 21.7}
+\textit{Schedules; recoverable, cascadeless, and strict schedules compared by
+recoverability.}
+
+A \textbf{schedule} is an ordering of the operations of one or more
+transactions, such that the operations of each transaction appear in the
+schedule in the same order that they appeared in their transaction.
+Operations from different transactions may be interleaved.
+
+A \textbf{recoverable} schedule is a schedule for which, once a transaction
+is committed, it is never necessary to roll that transaction back. A
+schedule is recoverable if no transaction $T$ in it commits until every
+transaction $T'$ that has written an item $T$ reads has committed.
+
+A \textbf{cascadeless} schedule is a schedule that never causes a cascading
+rollback, that is, an uncommitted transaction being rolled back solely
+because it read from another transaction that was rolled back. A schedule is
+cascadeless if every transaction only reads items written by committed
+transactions. Some recoverable schedules are not cascadeless.
+
+A \textbf{strict} schedule is one in which transactions can neither read nor
+write a data item $X$ until the last transaction that wrote $X$ has
+committed (or aborted).
+\[
+\text{Strict} \subset \text{Cascadeless} \subset \text{Recoverable}
+\]
+All strict schedules are cascadeless and all cascadeless schedules are
+recoverable. Strict schedules are the easiest to recover (undoing a write
+just restores the before-image of $X$), then cascadeless, then recoverable
+(which may still need cascading rollbacks).
+
+\subsection*{Review 21.9}
+\textit{Serial and serializable schedules; why each is considered correct.}
+
+A \textbf{serial} schedule is a schedule that performs no interleaving among
+its transactions: for every transaction $T$, all operations of $T$ are
+executed consecutively.
+
+A schedule is \textbf{serializable} if it is equivalent to some serial
+schedule of the same $n$ transactions. Schedules can be equivalent under
+either conflict equivalence or view equivalence:
+\begin{itemize}
+  \item \textbf{Conflict equivalence:} the relative order of every pair of
+  \emph{conflicting} operations (different transactions, same item, at
+  least one a write) is the same in both schedules. This is the one
+  typically used.
+  \item \textbf{View equivalence:} each read reads the value produced by the
+  same write in both schedules, and the final write of each item is by the
+  same transaction.
+\end{itemize}
+
+Every serial schedule is correct because each transaction is assumed to
+preserve consistency when executed on its own, and with no interleaving
+there is no interference between transactions. (Different serial orders may
+give different results, but all are considered correct.)
+
+Every serializable schedule is correct because it is equivalent to a serial
+schedule, so it has the same effect.
+
+%==============================================================================
+\section{Chapter 22: Concurrency Control Techniques}
+%==============================================================================
+
+\subsection*{Review 22.1}
+\textit{Two-phase locking; how it guarantees serializability.}
+
+A transaction follows the two-phase locking protocol if all locks are
+acquired before any unlocks are issued. That is, it has two phases: an
+\emph{expanding} phase where locks can be acquired but not released, and a
+\emph{shrinking} phase where locks can be released but not acquired.
+
+If every transaction in a schedule follows two-phase locking, then the
+schedule is guaranteed to be (conflict) serializable.
+
+Why: define each transaction's \emph{lock point} as the moment it acquires
+its last lock. If $T_i$ and $T_j$ conflict on $X$ with $T_i$ first, then
+$T_i$ released its lock on $X$ before $T_j$ acquired it, so
+$\text{lockpoint}(T_i) < \text{lockpoint}(T_j)$. Every edge
+$T_i \rightarrow T_j$ in the precedence graph therefore goes from an earlier
+lock point to a later one, so the graph has no cycles, and the schedule is
+equivalent to the serial schedule ordered by lock points.
+
+2PL does not prevent deadlock, and it can limit concurrency.
+
+\subsection*{Review 22.3}
+\textit{Deadlock and starvation, and approaches to dealing with them.}
+
+\textbf{Deadlock} occurs when each transaction in a set of two or more
+transactions is waiting on some lock that is held by some other member of
+that set.
+
+Deadlock can be avoided by requiring that transactions acquire all locks
+they need in advance, as in conservative 2PL, but this is often not
+practical.
+
+Other options are based on transaction timestamps. These may cause needless
+aborts even when no deadlock is occurring. Suppose transaction $A$ is
+attempting to acquire a lock held by transaction $B$:
+\begin{itemize}
+  \item \textbf{Wait-die:} if $TS(A) < TS(B)$ ($A$ is older), $A$ is allowed
+  to wait; otherwise $A$ is aborted (dies) and restarted later with the same
+  timestamp.
+  \item \textbf{Wound-wait:} if $TS(A) < TS(B)$ ($A$ is older), $B$ is
+  aborted (wounded) and restarted later with the same timestamp; otherwise
+  $A$ may wait.
+\end{itemize}
+
+Other options not based on timestamps:
+\begin{itemize}
+  \item \textbf{No waiting:} transactions always abort if they cannot
+  acquire a lock. This causes even more needless aborts.
+  \item \textbf{Cautious waiting:} $A$ waits on $B$ only if $B$ is not
+  blocked itself; otherwise $A$ is aborted. This is deadlock-free and
+  reduces needless aborts, but still has some.
+\end{itemize}
+
+\textbf{Deadlock detection} is sometimes a better solution, especially when
+loads are light. Maintain a wait-for graph with a node for each active
+transaction and an edge $T_i \rightarrow T_j$ whenever $T_i$ is waiting for
+a lock held by $T_j$; a deadlock exists if and only if the graph has a
+cycle. This can have a high performance cost depending on how often we
+check for cycles. After detecting a cycle we do \emph{victim selection} to
+find a transaction to abort. Typically this is a younger transaction, as it
+has less to roll back.
+
+\textbf{Timeouts:} if a transaction ever waits for more than a
+system-defined time, abort it. Very simple to implement, very low overhead.
+
+Deadlock can also be avoided by using concurrency techniques that do not
+rely on locks, such as timestamp ordering.
+
+\textbf{Starvation} occurs when a transaction cannot proceed for an
+indefinite amount of time due to waiting for other transactions to release
+locks. This occurs when the waiting queue/scheme is unfair and can be fixed
+by using a fair scheme such as:
+\begin{itemize}
+  \item A FIFO queue.
+  \item A priority queue where waiting also increases your priority.
+\end{itemize}
+
+Starvation can also occur due to victim selection always selecting the same
+victim. This can be solved by:
+\begin{itemize}
+  \item The wait-die or wound-wait schemes: an aborted transaction restarts
+  with its \emph{original} timestamp, so it eventually becomes the oldest
+  transaction and is no longer aborted.
+  \item Increasing a transaction's priority every time it is aborted.
+\end{itemize}
+
+\subsection*{Review 22.8}
+\textit{Timestamp ordering; strict vs.\ basic timestamp ordering.}
+
+The timestamp ordering protocol orders the transactions so that the
+equivalent serial schedule has the transactions in order of their
+timestamps.
+
+The protocol ensures that conflicting operations on each item are executed
+in the order of their transactions' timestamps. To achieve this it
+associates two timestamp values with each database item $X$:
+\begin{itemize}
+  \item $\readTS(X)$: the TS of the youngest transaction that has
+  successfully read $X$.
+  \item $\writeTS(X)$: the TS of the youngest transaction that has
+  successfully written $X$.
+\end{itemize}
+
+\textbf{Basic timestamp ordering.}
+\begin{enumerate}[label=(\alph*)]
+  \item When $T$ issues $\op{write\_item}(X)$: if $\readTS(X) > TS(T)$ or
+  $\writeTS(X) > TS(T)$, abort and roll back $T$ and resubmit it with a new
+  timestamp. Otherwise, do the write and set $\writeTS(X) = TS(T)$.
+  \item When $T$ issues $\op{read\_item}(X)$: if $\writeTS(X) > TS(T)$,
+  abort and roll back $T$ (resubmit with a new timestamp). Otherwise,
+  execute the read and set $\readTS(X) = \max(TS(T), \readTS(X))$.
+\end{enumerate}
+
+Basic TO guarantees conflict serializability because it rejects any
+conflicting operation that would execute out of timestamp order. It is
+deadlock-free, but it can cause cascading rollbacks when a transaction that
+others read from is rolled back, and the schedules produced are not
+guaranteed to be recoverable.
+
+\textbf{Strict timestamp ordering} ensures that the schedules are both
+strict and (conflict) serializable. If $T$ issues $\op{read\_item}(X)$ or
+$\op{write\_item}(X)$ with $TS(T) > \writeTS(X)$, the operation is delayed
+until the transaction $T'$ with $TS(T') = \writeTS(X)$ (the one that wrote
+$X$) has committed or aborted. This cannot deadlock, because $T$ only ever
+waits for older transactions.
+
+\subsection*{Review 22.11}
+\textit{Optimistic concurrency control: how it differs, why it is called
+validation/certification, and its phases.}
+
+Optimistic techniques do not perform any checking while a transaction is
+running, as other techniques (locking, timestamp ordering) do. Updates are
+made to local copies, not directly to the database.
+
+They are called validation (or certification) techniques because they
+involve a validation phase after a transaction has executed, to check
+whether it violated serializability and decide whether to abort it or apply
+its updates.
+
+Typically they occur in three phases:
+\begin{description}[style=unboxed, leftmargin=0pt, labelindent=0pt,
+                    itemsep=2pt, parsep=0pt, topsep=2pt]
+  \item[Read phase] Read committed data from the database and perform the
+  transaction's updates on local copies.
+  \item[Validation phase] Check whether applying the updates would violate
+  serializability. When validating transaction $A$, for each transaction $B$
+  that is either committed or also validating, one of the following must be
+  true:
+  \begin{enumerate}
+    \item $B$ completed its write phase before $A$ started its read phase.
+    \item $A$ starts its write phase after $B$ completes its write phase, and
+    $\rset(A) \cap \wset(B) = \emptyset$.
+    \item $(\rset(A) \cup \wset(A)) \cap \wset(B) = \emptyset$, and $B$
+    completes its read phase before $A$ completes its read phase.
+  \end{enumerate}
+  \item[Write phase] If validation passed, apply the updates to the database
+  and commit; otherwise discard them and restart the transaction.
+\end{description}
+
+It works well when there is low interference between transactions, as it
+has low overhead; with high interference, many transactions are restarted.
+
+%==============================================================================
+\section{Chapter 23: Database Recovery Techniques}
+%==============================================================================
+
+\subsection*{Review 23.1}
+\textit{Types of transaction failures; catastrophic failure.}
+
+(Same question as 21.2.) Failures are classified as transaction, system, and
+media failures:
+\begin{enumerate}
+  \item Computer failure (system crash).
+  \item Transaction or system error (e.g., division by zero, bad
+  parameters).
+  \item Local errors or exception conditions detected by the transaction
+  (programmed abort).
+  \item Concurrency control enforcement (aborted for a serializability
+  violation or deadlock).
+  \item Disk failure.
+  \item Physical problems and catastrophes (fire, power failure, theft,
+  sabotage).
+\end{enumerate}
+
+A \textbf{catastrophic failure} (types 5 and 6) is severe enough that the
+database on disk is damaged, so it cannot be recovered except from a backup
+copy: restore the archived backup, then redo committed operations from the
+backed-up log. For non-catastrophic failures (types 1--4), the on-disk
+database is intact, and recovery undoes/redoes operations using the online
+system log.
+
+\subsection*{Review 23.2}
+\textit{Actions taken by the \op{read\_item} and \op{write\_item}
+operations.}
+
+$\op{read\_item}(X)$:
+\begin{enumerate}
+  \item Find the address of the block containing $X$.
+  \item Read that block into main memory if it is not already there.
+  \item Copy the value of $X$ into a program variable.
+\end{enumerate}
+Read may also create a log record $[\op{read\_item}, T, X]$, depending on the
+recovery protocol being used.
+
+$\op{write\_item}(X)$:
+\begin{enumerate}
+  \item Find the address of the block containing $X$.
+  \item Read that block into main memory if it is not already there.
+  \item Copy the value of $X$ from the program variable into $X$ in the
+  buffer.
+  \item Write the block back to storage (this may happen at some later
+  time).
+\end{enumerate}
+Write also creates a log record containing some of
+$[\op{write\_item}, T, X, \op{old\_value}, \op{new\_value}]$ based on what
+recovery protocol is being used.
+
+\subsection*{Review 23.3}
+\textit{The system log, typical log entries, checkpoints, and commit points.}
+
+The \textbf{system log} is used to track the operations of transactions that
+affect the database. It ensures that a DBMS can recover from a failure by
+reading the log and UNDOing/REDOing operations.
+
+Typical entries:
+\begin{itemize}
+  \item $[\op{start\_transaction}, T]$
+  \item $[\op{write\_item}, T, X, \op{old\_value}, \op{new\_value}]$
+  \item $[\op{read\_item}, T, X]$
+  \item $[\op{commit}, T]$
+  \item $[\op{abort}, T]$
+\end{itemize}
+
+A \textbf{checkpoint} is a record
+$[\op{checkpoint}, \text{list of active transactions}]$ written to the log
+periodically, at a point when the DBMS has written out all modified buffers
+to disk. Any transaction whose $[\op{commit}, T]$ entry is before the
+checkpoint already has its writes on disk, so it will not need to be redone
+after a crash. This limits how much of the log must be processed during
+recovery.
+
+A transaction's \textbf{commit point} is when all its operations that access
+the database have executed successfully and the effect of all of them has
+been recorded in the log. The transaction then writes $[\op{commit}, T]$ to
+the log (force-writing the log to disk) and moves from the partially
+committed state to the committed state.
+
+Commit points are important because they are the point at which a
+transaction's effect must be permanent. After a crash, transactions with
+$[\op{commit}, T]$ in the log are redone if needed, and transactions with
+$[\op{start\_transaction}, T]$ but no commit are rolled back.
+
+\subsection*{Review 23.5}
+\textit{BFIM and AFIM; in-place updating vs.\ shadowing.}
+
+The \textbf{before-image} (BFIM) of a data item is the value of the item
+before it was updated. The \textbf{after-image} (AFIM) of a data item is the
+value of the item after it was updated.
+
+\textbf{In-place updating} writes the buffer back to the same location on
+disk, overwriting the before-image of the item with the after-image. The
+BFIM is therefore lost from the database, so it must be recorded in the log
+and force-written to disk \emph{before} it is overwritten (write-ahead
+logging, WAL), so that the update can be undone.
+
+\textbf{Shadowing} writes an updated buffer at a different location in
+secondary storage, so both the before- and after-images are kept on disk.
+The BFIM does not need to be logged for undo, since the old version is still
+on disk.
+
+\subsection*{Review 23.6}
+\textit{UNDO-type and REDO-type log entries.}
+
+A \textbf{REDO-type} log entry records the new value (AFIM) of the item being
+updated, so that if the operation needs to be redone, the value exists in
+the log.
+
+An \textbf{UNDO-type} log entry includes the old value (BFIM) of the item
+being updated, so that if the operation needs to be undone, the value exists
+in the log.
+
+UNDO/REDO recovery algorithms need both, so their $\op{write\_item}$ entries
+carry both the old and the new value.
+
+%==============================================================================
+\section{AI Websites}
+%==============================================================================
+
+Claude was asked the following:
+\begin{itemize}
+    \item "typeset the homework from our scratch files into a tex file in the format of HW1".
+    \item "Check our homewor answers against the textbook and point out issues".
+    \item "Fix spelling, syntax and grammer issues".
+  \end{itemize}
+
+
+\textbf{Other sources disclosed.} The textbook and our answers for HW1, 
+since some questions are the same on HW1 and HW2, the questions for HW1 
+that are the same were copied over.
+
+\end{document}
